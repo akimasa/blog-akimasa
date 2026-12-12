@@ -1,0 +1,158 @@
+---
+import { getEmDashCollection, getTermsForEntries } from "emdash";
+import Base from "../../../layouts/Base.astro";
+import PostCard from "../../../components/PostCard.astro";
+import { getReadingTime } from "../../../utils/reading-time";
+
+const yearParam = Astro.params.year ?? "";
+const monthParam = Astro.params.month ?? "";
+
+if (!/^\d{4}$/.test(yearParam) || !/^(0[1-9]|1[0-2])$/.test(monthParam)) {
+	return Astro.redirect("/404");
+}
+
+const year = Number(yearParam);
+const month = Number(monthParam);
+
+const startDate = new Date(Date.UTC(year, month - 1, 1));
+const endDate = new Date(Date.UTC(year, month, 1));
+
+const cursor = Astro.url.searchParams.get("cursor") || undefined;
+const {
+	entries: posts,
+	cacheHint,
+	nextCursor,
+} = await getEmDashCollection("posts", {
+	where: {
+		published_at: {
+			gte: startDate.toISOString(),
+			lt: endDate.toISOString(),
+		},
+	},
+	orderBy: { published_at: "desc" },
+	limit: 20,
+	cursor,
+});
+
+if (Astro.cache?.enabled) {
+	Astro.cache.set(cacheHint);
+}
+
+const tagsByEntry = await getTermsForEntries(
+	"posts",
+	posts.map((p) => p.data.id),
+	"tag",
+);
+
+const archivePosts = posts.map((post) => ({
+	post,
+	tags: tagsByEntry.get(post.data.id) ?? [],
+	bylines: post.data.bylines ?? [],
+}));
+
+const archiveLabel = startDate.toLocaleDateString("en-US", {
+	year: "numeric",
+	month: "long",
+	timeZone: "UTC",
+});
+
+const basePath = `/archives/${yearParam}/${monthParam}`;
+---
+
+<Base
+	title={`${archiveLabel} archive`}
+	description={`All posts published in ${archiveLabel}`}
+>
+	<section class="archive-section">
+		<header class="archive-header">
+			<span class="archive-label">Archive</span>
+			<h1 class="archive-title">{archiveLabel}</h1>
+		</header>
+
+		{
+			archivePosts.length === 0 ? (
+				<p class="no-posts">No posts published in {archiveLabel}.</p>
+			) : (
+				<div class="posts-grid">
+					{archivePosts.map(({ post, tags, bylines }) => (
+						<PostCard
+							title={post.data.title}
+							excerpt={post.data.excerpt}
+							featuredImage={post.data.featured_image}
+							href={`/posts/${post.id}`}
+							date={post.data.publishedAt ?? undefined}
+							readingTime={getReadingTime(post.data.content)}
+							tags={tags.map((t) => ({ slug: t.slug, label: t.label }))}
+							bylines={bylines}
+							edit={post.edit}
+						/>
+					))}
+				</div>
+			)
+		}
+
+		<nav class="pagination" aria-label="Pagination">
+			{cursor && <a href={basePath}>First page</a>}
+			{
+				nextCursor && (
+					<a href={`${basePath}?cursor=${encodeURIComponent(nextCursor)}`}>
+						Next page
+					</a>
+				)
+			}
+		</nav>
+	</section>
+</Base>
+
+<style>
+	.archive-section {
+		max-width: var(--wide-width);
+		margin: 0 auto;
+		padding: var(--spacing-12) var(--spacing-6);
+	}
+
+	.archive-header {
+		margin-bottom: var(--spacing-12);
+		padding-bottom: var(--spacing-8);
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+
+	.archive-label {
+		display: block;
+		font-size: var(--font-size-xs);
+		font-weight: 500;
+		color: var(--color-brand);
+		text-transform: uppercase;
+		letter-spacing: var(--tracking-wider);
+		margin-bottom: var(--spacing-2);
+	}
+
+	.archive-title {
+		font-size: var(--font-size-4xl);
+		font-weight: var(--font-weight-display);
+		letter-spacing: var(--tracking-tight);
+		margin-bottom: var(--spacing-2);
+	}
+
+	.posts-grid {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: var(--spacing-12) var(--spacing-8);
+	}
+
+	.no-posts {
+		color: var(--color-muted);
+	}
+
+	@media (max-width: 900px) {
+		.posts-grid {
+			grid-template-columns: repeat(2, 1fr);
+		}
+	}
+
+	@media (max-width: 600px) {
+		.posts-grid {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>
